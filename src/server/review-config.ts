@@ -148,7 +148,7 @@ export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
   claudeModel: "sonnet",
   claudeTransport: "sdk",
   claudeCliAuth: "env",
-  codexModel: "gpt-6.1-sol",
+  codexModel: "gpt-6.2-sol",
   // Pin medium effort for faster review passes; bump to high for deeper analysis.
   codexReasoningEffort: "medium",
   engineTimeoutMs: 600_000,
