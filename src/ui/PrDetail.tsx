@@ -490,7 +490,7 @@ export function PrDetail({
             {usage && usage.byModel.length > 0 && (
               <div className="runs-models">
                 {usage.byModel.map((m) => (
-                  <span key={`${m.engine}/${m.model}`} title={`${m.runs} run(s) · ${formatTokens(m.inputTokens)} in (${formatTokens(m.cacheReadTokens)} cached) · ${formatTokens(m.outputTokens)} out`}>
+                  <span key={`${m.engine}/${m.model}`} title={`${m.runs} run(s) · ${formatTokens(m.inputTokens)} in + ${formatTokens(m.cacheReadTokens)} cached · ${formatTokens(m.outputTokens)} out`}>
                     {shortModel(m.model)} {formatUsd(m.costUsd, m.costComplete)}
                   </span>
                 ))}
@@ -517,7 +517,7 @@ export function PrDetail({
                       ) : null}
                       {spend && (
                         <span className="run-dur run-cost" title={spend.models.map((m) =>
-                          `${shortModel(m.model)}: ${m.cost_usd === null ? "unpriced" : formatUsd(m.cost_usd)} · ${formatTokens(m.input_tokens)} in (${formatTokens(m.cache_read_tokens)} cached) · ${formatTokens(m.output_tokens)} out`).join("\n")}>
+                          `${shortModel(m.model)}: ${m.cost_usd === null ? "unpriced" : formatUsd(m.cost_usd)} · ${formatTokens(m.input_tokens)} in + ${formatTokens(m.cache_read_tokens)} cached · ${formatTokens(m.output_tokens)} out`).join("\n")}>
                           {formatUsd(spend.costUsd, spend.costComplete)}
                         </span>
                       )}
