@@ -21,6 +21,7 @@ export type ThinkingConfig =
 /**
  * Token use and estimated cost of one model within one agent run.
  * `costUsd` is null when the engine reports no price (Codex without a pricing row).
+ * `inputTokens` excludes cache reads and writes, which are counted in their own fields.
  * `reasoningTokens` is already counted inside `outputTokens`.
  */
 export interface ModelUsageRecord {
@@ -62,6 +63,8 @@ export interface AgentRequest {
   /**
    * Receives the run's usage once the engine reports it, for successful and
    * failed runs alike. Not called when the run dies before any report (timeout, crash).
+   * May be called more than once: `models` is the running total for this call, so a
+   * later report supersedes an earlier one; `turns` counts only the turns since the last report.
    */
   onUsage?: (usage: RunUsage) => void;
 }
@@ -120,7 +123,7 @@ export function claudeResultUsage(msg: AgentMessage): RunUsage {
   return { turns: msg.num_turns ?? null, models };
 }
 
-/** Token counts the Codex SDK reports for a completed turn. */
+/** Token counts the Codex SDK reports for a completed turn. `input_tokens` includes cache reads and writes. */
 export interface CodexUsage {
   input_tokens: number;
   cached_input_tokens: number;

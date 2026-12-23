@@ -214,14 +214,16 @@ Every agent run records its token use and estimated cost against its runs-timeli
 `triage` or `deep_review · claude/correctness`), split by model. Claude rows carry the SDK's cost estimate
 (`modelUsage.costUSD`, an estimate, not an invoice). Codex reports tokens only; its rows stay unpriced unless
 you save USD-per-million-token rates under `modelPricing` in the review config, keyed by model label.
-Usage rows survive PR deletion, so history stays complete. Runs that time out before the engine reports
-record nothing.
+Rates apply when a run is recorded; saving them later does not reprice earlier rows.
+Usage rows survive PR deletion, so history stays complete. An agent call that has not reported (still running,
+timed out or crashed) appears as an unpriced row with zero tokens. `inputTokens` excludes cache reads and writes
+for both engines.
 
 - `GET /api/prs/:id/usage?since=&until=` — one PR: `totals`, `byLane`, `byModel`, `byLaneModel`, and `runs`.
 - `GET /api/usage?since=&until=` — every PR in the window, same groupings plus a PR count.
 
-`since`/`until` are ISO timestamps matched against run start. `costComplete: false` means some rows had no
-price, so `costUsd` understates the total.
+`since`/`until` are ISO timestamps matched against run start. `costComplete: false` means some agent calls were
+unpriced or never reported usage, so `costUsd` understates the total.
 
 ## Other commands
 

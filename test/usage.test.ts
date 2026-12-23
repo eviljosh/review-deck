@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout } from "node:timers/promises";
-import { openDb, deletePr } from "../src/server/db.ts";
+import { openDb, deletePr, insertPr, listRunUsage, startRun } from "../src/server/db.ts";
 import type { Exec } from "../src/server/exec.ts";
 import type { AgentMessage, LlmEngine, QueryFn, RunUsage } from "../src/server/engines/types.ts";
 import type { WsMessage } from "../src/shared/types.ts";
 import { WsHub } from "../src/server/ws.ts";
 import { buildApp } from "../src/server/app.ts";
 import { DEFAULT_REVIEW_CONFIG, saveReviewConfig, type ReviewConfig } from "../src/server/review-config.ts";
+import { meterEngine, priceUsage, summarizeUsage } from "../src/server/usage.ts";
 import { makeClaudeEngine } from "../src/server/engines/claude.ts";
 import { makeCodexEngine, CODEX_DEFAULT_MODEL_LABEL } from "../src/server/engines/codex.ts";
 
@@ -111,11 +112,64 @@ for (const subtype of ["success", "error_max_turns"]) {
 }
 
 test("codex engine reports turn usage under the configured model, or the config-default label", async () => {
-  const usage = { input_tokens: 100, cached_input_tokens: 40, output_tokens: 20, reasoning_output_tokens: 5 };
+  const usage = { input_tokens: 100, cached_input_tokens: 40, cache_write_input_tokens: 25, output_tokens: 20, reasoning_output_tokens: 5 };
   const engine = makeCodexEngine(async () => ({ text: "ok", usage }));
   for (const [model, label] of [["gpt-6.1-sol", "gpt-6.1-sol"], [undefined, CODEX_DEFAULT_MODEL_LABEL]] as const) {
     const seen: RunUsage[] = [];
     await engine.run({ system: "s", prompt: "p", workdir: "/wt", ...(model ? { model } : {}), onUsage: (u) => seen.push(u) }, () => {});
-    assert.deepEqual(seen[0].models[0], { model: label, inputTokens: 100, outputTokens: 20, cacheReadTokens: 40, cacheWriteTokens: 0, reasoningTokens: 5, costUsd: null });
+    assert.deepEqual(seen[0].models[0], { model: label, inputTokens: 35, outputTokens: 20, cacheReadTokens: 40, cacheWriteTokens: 25, reasoningTokens: 5, costUsd: null });
   }
+});
+
+test("codex cache reads and writes are each priced once", async () => {
+  const seen: RunUsage[] = [];
+  const usage = { input_tokens: 1_000_000, cached_input_tokens: 400_000, cache_write_input_tokens: 500_000, output_tokens: 100_000 };
+  await makeCodexEngine(async () => ({ text: "ok", usage }))
+    .run({ system: "s", prompt: "p", workdir: "/wt", model: "m", onUsage: (u) => seen.push(u) }, () => {});
+  const cost = (rates: { input: number; cachedInput: number; cacheWrite?: number; output: number }) =>
+    priceUsage(seen[0], { m: rates }).models[0].costUsd!;
+  // 0.1M fresh + 0.4M read + 0.5M written + 0.1M output.
+  assert.ok(Math.abs(cost({ input: 2, cachedInput: 0.2, cacheWrite: 3, output: 8 }) - 2.58) < 1e-9);
+  assert.ok(Math.abs(cost({ input: 2, cachedInput: 0.2, output: 8 }) - 2.08) < 1e-9, "writes default to the input rate");
+});
+
+function meteredRun(engine: LlmEngine) {
+  const db = openDb(":memory:");
+  const pr = insertPr(db, { url: "https://github.com/o/r/pull/1", owner: "o", repo: "r", number: 1 });
+  return { metered: meterEngine(engine, db, startRun(db, pr.id, "triage"), undefined), totals: () => summarizeUsage(listRunUsage(db, {})).totals };
+}
+const request = { system: "s", prompt: "p", workdir: "/wt" };
+const resultMsg = (costUSD: number): AgentMessage =>
+  ({ type: "result", subtype: "success", result: "ok", num_turns: 2, modelUsage: { m: { inputTokens: costUSD * 10, costUSD } } });
+
+test("later results in one call replace the running total, and an empty crash result keeps it", async () => {
+  const crash: AgentMessage = { type: "result", subtype: "error_during_execution", num_turns: 0, modelUsage: {} };
+  const { metered, totals } = meteredRun(makeClaudeEngine(fakeQuery([resultMsg(1), resultMsg(1.5), crash])));
+  await assert.rejects(metered.run(request, () => {}));
+  const t = totals();
+  assert.deepEqual([t.runs, t.costUsd, t.inputTokens, t.turns, t.costComplete], [1, 1.5, 15, 4, true]);
+});
+
+test("separate calls in one run add up", async () => {
+  const { metered, totals } = meteredRun(makeClaudeEngine(fakeQuery([resultMsg(1)])));
+  await metered.run(request, () => {});
+  await metered.run(request, () => {});
+  assert.deepEqual([totals().runs, totals().costUsd], [1, 2]);
+});
+
+test("a call that fails without reporting leaves the totals incomplete", async () => {
+  const { metered, totals } = meteredRun(makeCodexEngine(async () => { throw new Error("turn failed"); }));
+  await assert.rejects(metered.run(request, () => {}));
+  assert.deepEqual([totals().runs, totals().costUsd, totals().costComplete], [1, 0, false]);
+});
+
+test("a timed-out call is incomplete until a late report replaces its row", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const { metered, totals } = meteredRun(makeClaudeEngine(async function* () { await gate; yield resultMsg(1); }));
+  await assert.rejects(metered.run({ ...request, timeoutMs: 10 }, () => {}));
+  assert.deepEqual([totals().runs, totals().costUsd, totals().costComplete], [1, 0, false]);
+  release();
+  await setTimeout(10);
+  assert.deepEqual([totals().runs, totals().costUsd, totals().costComplete], [1, 1, true]);
 });

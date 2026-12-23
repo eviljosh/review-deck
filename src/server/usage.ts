@@ -11,8 +11,7 @@ export function priceUsage(usage: RunUsage, pricing: Record<string, ModelRates> 
     models: usage.models.map((m) => {
       const rates = pricing[m.model];
       if (m.costUsd !== null || !rates) return m;
-      const freshInput = Math.max(0, m.inputTokens - m.cacheReadTokens);
-      const cost = (freshInput * rates.input
+      const cost = (m.inputTokens * rates.input
         + m.cacheReadTokens * rates.cachedInput
         + m.cacheWriteTokens * (rates.cacheWrite ?? rates.input)
         + m.outputTokens * rates.output) / 1_000_000;
@@ -21,9 +20,18 @@ export function priceUsage(usage: RunUsage, pricing: Record<string, ModelRates> 
   };
 }
 
+/** True when a report carries any tokens or cost; crash results can arrive empty or zeroed. */
+function hasUsage(usage: RunUsage): boolean {
+  return usage.models.some((m) =>
+    m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens > 0 || (m.costUsd ?? 0) > 0);
+}
+
 /**
- * Returns an engine that records every usage report against one run before
+ * Returns an engine that records each call's usage against one run before
  * passing it on. Wrap an engine per run so each lane's spend lands on its own row.
+ *
+ * Every call starts as an unpriced, zero-token row, so one that never reports
+ * (timeout, crash) still marks its totals incomplete. Reports replace that row.
  */
 export function meterEngine(
   engine: LlmEngine,
@@ -33,17 +41,29 @@ export function meterEngine(
 ): LlmEngine {
   return {
     name: engine.name,
-    run: (req, onLog) => engine.run({
-      ...req,
-      onUsage: (usage) => {
+    run: (req, onLog) => {
+      let rowIds: number[] = [];
+      let turns: number | null = null;
+      const record = (usage: RunUsage) => {
         try {
-          recordRunUsage(db, runId, engine.name, priceUsage(usage, pricing));
+          rowIds = recordRunUsage(db, runId, engine.name, usage, rowIds);
         } catch (err) {
           console.error(`usage: failed to record run ${runId}`, err);
         }
-        req.onUsage?.(usage);
-      },
-    }, onLog),
+      };
+      record({ turns: null, models: [{
+        model: req.model ?? `${engine.name} (config default)`,
+        inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, costUsd: null,
+      }] });
+      return engine.run({
+        ...req,
+        onUsage: (usage) => {
+          if (usage.turns !== null) turns = (turns ?? 0) + usage.turns;
+          if (hasUsage(usage)) record(priceUsage({ ...usage, turns }, pricing));
+          req.onUsage?.(usage);
+        },
+      }, onLog);
+    },
   };
 }
 
@@ -57,7 +77,7 @@ export interface UsageTotals {
   reasoningTokens: number;
   /** Sum of priced rows only. */
   costUsd: number;
-  /** False when any row had no price, so costUsd understates the total. */
+  /** False when any agent call was unpriced or never reported usage, so costUsd understates the total. */
   costComplete: boolean;
 }
 

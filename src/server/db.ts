@@ -548,8 +548,10 @@ export function finishRun(db: Database.Database, runId: number, status: string, 
     .run(status, error ?? null, artifactPath ?? null, runId);
 }
 /**
- * Records one engine report against a run, one row per model. A run can report
- * more than once (a stage that retries its agent); readers sum the rows.
+ * Records one agent call's usage against a run, one row per model, and returns the
+ * new row ids. `replaces` lists rows from an earlier report of the same call, removed
+ * in the same transaction. A run can make several calls (a stage that retries its
+ * agent); readers sum the rows.
  * `turns` is stored on the first model's row only, so sums do not multiply it.
  */
 export function recordRunUsage(
@@ -557,7 +559,8 @@ export function recordRunUsage(
   runId: number,
   engine: string,
   usage: import("./engines/types.ts").RunUsage,
-): void {
+  replaces: number[] = [],
+): number[] {
   const run = db.prepare(
     "SELECT r.pr_id, r.stage, r.started_at, p.url FROM runs r LEFT JOIN prs p ON p.id = r.pr_id WHERE r.id = ?",
   ).get(runId) as { pr_id: number; stage: string; started_at: string; url: string | null } | undefined;
@@ -567,11 +570,13 @@ export function recordRunUsage(
        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  db.transaction(() => {
-    usage.models.forEach((m, i) => insert.run(
+  const remove = db.prepare("DELETE FROM run_usage WHERE id = ?");
+  return db.transaction(() => {
+    for (const id of replaces) remove.run(id);
+    return usage.models.map((m, i) => Number(insert.run(
       runId, run.pr_id, run.url, run.stage, run.started_at, engine, m.model, i === 0 ? usage.turns : null, m.inputTokens, m.outputTokens,
       m.cacheReadTokens, m.cacheWriteTokens, m.reasoningTokens, m.costUsd,
-    ));
+    ).lastInsertRowid));
   })();
 }
 

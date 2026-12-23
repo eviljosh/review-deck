@@ -15,15 +15,18 @@ const DEFAULT_TIMEOUT_MS = 180_000;
 // Model label for usage rows when the run inherits ~/.codex/config.toml.
 export const CODEX_DEFAULT_MODEL_LABEL = "codex (config default)";
 
+// Codex counts cache reads and writes inside input_tokens; split them out so
+// inputTokens means uncached input for every engine.
 function codexRunUsage(usage: CodexUsage, model: string | undefined): RunUsage {
+  const cacheWriteTokens = usage.cache_write_input_tokens ?? 0;
   return {
     turns: 1,
     models: [{
       model: model ?? CODEX_DEFAULT_MODEL_LABEL,
-      inputTokens: usage.input_tokens,
+      inputTokens: Math.max(0, usage.input_tokens - usage.cached_input_tokens - cacheWriteTokens),
       outputTokens: usage.output_tokens,
       cacheReadTokens: usage.cached_input_tokens,
-      cacheWriteTokens: usage.cache_write_input_tokens ?? 0,
+      cacheWriteTokens,
       reasoningTokens: usage.reasoning_output_tokens ?? 0,
       costUsd: null,
     }],
