@@ -51,7 +51,7 @@ test("engineModelOptions: claude gets the configured Sonnet alias", () => {
 });
 
 test("engineModelOptions: codex pins model and medium reasoning effort", () => {
-  assert.deepEqual(engineModelOptions(DEFAULT_REVIEW_CONFIG, "codex"), { model: "gpt-6.1-sol", reasoningEffort: "medium" });
+  assert.deepEqual(engineModelOptions(DEFAULT_REVIEW_CONFIG, "codex"), { model: "gpt-6.2-sol", reasoningEffort: "medium" });
 });
 
 test("engineModelOptions: codex omits everything when both are unset", () => {

@@ -116,8 +116,8 @@ It authenticates via either:
 - your **ChatGPT login** — run `codex login` once (stored in `~/.codex/auth.json`), **or**
 - an **`OPENAI_API_KEY`** in your environment / `.env`.
 
-Codex defaults to `gpt-6.1-sol` with `medium` reasoning effort, with the SDK and
-bundled CLI pinned to `0.165.0`. Choose `high` in **⚙ Settings → Codex reasoning
+Codex defaults to `gpt-6.2-sol` with `medium` reasoning effort, with the SDK and
+bundled CLI pinned to `0.180.0`. Choose `high` in **⚙ Settings → Codex reasoning
 effort** for deeper review. Clear **Codex model** or select **inherit** for effort
 to use the corresponding value from `~/.codex/config.toml`.
 
@@ -125,7 +125,7 @@ Saved settings override the code defaults. Saving **⚙ Settings** stores every
 field, so an installation that has ever saved them keeps its **Claude model**
 (for example, `opus` or `claude-opus-5-5`); set it to `sonnet` to adopt the cheaper
 default. A blank **Codex model** was never stored, so installations without an explicit Codex model move to
-`gpt-6.1-sol` automatically; clear the field and save to keep inheriting from
+`gpt-6.2-sol` automatically; clear the field and save to keep inheriting from
 `~/.codex/config.toml`.
 
 If a review reports that a model "requires a newer version of Codex", upgrade the
