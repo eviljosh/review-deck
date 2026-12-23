@@ -81,7 +81,8 @@ export interface ReviewConfig {
   /**
    * Optional USD-per-million-token rates by model, used to price usage rows the
    * engine reports without a cost (Codex). Keys are the recorded model labels.
-   * Claude rows keep the SDK's own estimate. Empty by default: unpriced rows stay null.
+   * Claude rows keep the SDK's own estimate. A saved row replaces that model's
+   * DEFAULT_MODEL_PRICING row; models in neither stay unpriced (null).
    */
   modelPricing?: Record<string, ModelRates>;
 }
@@ -93,6 +94,30 @@ export interface ModelRates {
   cacheWrite?: number;
   output: number;
 }
+
+/**
+ * OpenAI list prices as of 2026-12-23, used for models with no saved `modelPricing` row.
+ * Applied when pricing a run, not merged into ReviewConfig: the settings UI saves the
+ * whole config back, which would pin these rates in the database.
+ * `cacheWrite` is the 30-minute rate; Codex does not report which cache lifetime it used.
+ * Where no cached-input or write price is listed, the plain input rate applies.
+ */
+export const DEFAULT_MODEL_PRICING: Record<string, ModelRates> = {
+  "gpt-6.3-astra": { input: 8, cachedInput: 0.4, cacheWrite: 10, output: 40 },
+  "gpt-6.2-sol": { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 },
+  "gpt-6.1-terra": { input: 1, cachedInput: 0.05, cacheWrite: 1.25, output: 5 },
+  "gpt-6-luna": { input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5 },
+  "gpt-6.2-astra": { input: 8, cachedInput: 0.4, cacheWrite: 10, output: 40 },
+  "gpt-6-astra": { input: 10, cachedInput: 1, cacheWrite: 12.5, output: 50 },
+  "gpt-6.1-sol": { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 },
+  "gpt-6-sol": { input: 2, cachedInput: 0.2, cacheWrite: 2.5, output: 10 },
+  "gpt-5.6-sol": { input: 5, cachedInput: 0.5, cacheWrite: 6.25, output: 30 },
+  "gpt-5.6-terra": { input: 2, cachedInput: 0.2, cacheWrite: 2.5, output: 12 },
+  "gpt-5.6-luna": { input: 0.2, cachedInput: 0.02, cacheWrite: 0.25, output: 1.2 },
+  "gpt-5.5": { input: 5, cachedInput: 0.5, output: 30 },
+  "gpt-5.5-pro": { input: 30, cachedInput: 30, output: 180 },
+  "gpt-5.4": { input: 2.5, cachedInput: 0.25, output: 15 },
+};
 
 export const DEFAULT_DIMENSIONS: DimensionDef[] = [
   { key: "correctness", guidance: "logic errors, edge cases, off-by-one, error/exception handling, concurrency, regressions" },

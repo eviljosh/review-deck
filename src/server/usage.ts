@@ -1,15 +1,14 @@
 import type Database from "better-sqlite3";
 import type { LlmEngine, RunUsage } from "./engines/types.ts";
-import type { ModelRates } from "./review-config.ts";
+import { DEFAULT_MODEL_PRICING, type ModelRates } from "./review-config.ts";
 import { recordRunUsage, type RunUsageRow } from "./db.ts";
 
-/** Fills a null cost from the pricing table when the model has a row; leaves engine estimates alone. */
+/** Fills a null cost from saved rates, else the default rates, when the model has a row; leaves engine estimates alone. */
 export function priceUsage(usage: RunUsage, pricing: Record<string, ModelRates> | undefined): RunUsage {
-  if (!pricing) return usage;
   return {
     ...usage,
     models: usage.models.map((m) => {
-      const rates = pricing[m.model];
+      const rates = pricing?.[m.model] ?? DEFAULT_MODEL_PRICING[m.model];
       if (m.costUsd !== null || !rates) return m;
       const cost = (m.inputTokens * rates.input
         + m.cacheReadTokens * rates.cachedInput

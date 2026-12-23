@@ -25,22 +25,22 @@ const claudeUsage: RunUsage = { turns: 3, models: [
   { model: "claude-sonnet-5-5", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 500, cacheWriteTokens: 100, reasoningTokens: 50, costUsd: 0.1 },
   { model: "claude-haiku-5-5", inputTokens: 100, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, costUsd: 0.01 },
 ] };
-const codexUsage: RunUsage = { turns: 1, models: [
-  { model: "gpt-6.1-sol", inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, costUsd: null },
-] };
+const codexUsage = (model: string): RunUsage => ({ turns: 1, models: [
+  { model, inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, costUsd: null },
+] });
 
-function deps(config: ReviewConfig) {
+function deps(config: ReviewConfig, codexModel: string) {
   const exec: Exec = async (cmd, args) => cmd === "gh" && args[1] === "view"
     ? { stdout: JSON.stringify({ title: "T", author: { login: "u" }, additions: 1, deletions: 0, changedFiles: 1 }), stderr: "" }
     : { stdout: "diff --git a/x b/x\n+1", stderr: "" };
   const claude: LlmEngine = { name: "claude", run: async (req) => { req.onUsage?.(claudeUsage); return { text: reply(req.system) }; } };
-  const codex: LlmEngine = { name: "codex", run: async (req) => { req.onUsage?.(codexUsage); return { text: reply(req.system) }; } };
+  const codex: LlmEngine = { name: "codex", run: async (req) => { req.onUsage?.(codexUsage(codexModel)); return { text: reply(req.system) }; } };
   return { db: openDb(":memory:"), exec, claude, codex, config, dataDir: process.env.SCRATCH ?? "/tmp", hub: new WsHub() };
 }
 
 // The pipeline reads saved settings at launch, so pricing goes through the settings store.
-async function reviewOnePr(config: ReviewConfig) {
-  const d = deps(config);
+async function reviewOnePr(config: ReviewConfig, codexModel = "gpt-6.1-sol") {
+  const d = deps(config, codexModel);
   if (config.modelPricing) saveReviewConfig(d.db, { modelPricing: config.modelPricing });
   const app = buildApp(d);
   const received: WsMessage[] = [];
@@ -51,14 +51,16 @@ async function reviewOnePr(config: ReviewConfig) {
   return { d, app, id };
 }
 
-const priced = { ...DEFAULT_REVIEW_CONFIG, modelPricing: { "gpt-6.1-sol": { input: 2, cachedInput: 0.2, output: 8 } } };
+const priced = { ...DEFAULT_REVIEW_CONFIG, modelPricing: { "gpt-6.1-sol": { input: 3, cachedInput: 0.2, output: 8 } } };
 
-for (const [name, config, codexCost, complete] of [
-  ["unpriced codex", DEFAULT_REVIEW_CONFIG, 0, false],
-  ["priced codex", priced, 2, true],
+for (const [name, config, codexModel, codexCost, complete] of [
+  ["codex model with no rates", DEFAULT_REVIEW_CONFIG, "unlisted-model", 0, false],
+  ["default codex rates", DEFAULT_REVIEW_CONFIG, "gpt-6.1-sol", 2, true],
+  ["saved rates override the default", priced, "gpt-6.1-sol", 3, true],
+  ["saved rates for one model keep defaults for others", priced, "gpt-6.3-astra", 8, true],
 ] as const) {
   test(`GET /api/prs/:id/usage splits spend by lane and model (${name})`, async () => {
-    const { app, id } = await reviewOnePr(config);
+    const { app, id } = await reviewOnePr(config, codexModel);
     const res = await app.inject({ method: "GET", url: `/api/prs/${id}/usage` });
     assert.equal(res.statusCode, 200);
     const body = res.json();
@@ -76,7 +78,7 @@ for (const [name, config, codexCost, complete] of [
     const models = Object.fromEntries(body.byModel.map((m: { model: string; costUsd: number; runs: number }) => [m.model, m]));
     assert.equal(models["claude-sonnet-5-5"].runs, claudeLanes);
     assert.ok(Math.abs(models["claude-haiku-5-5"].costUsd - 0.01 * claudeLanes) < 1e-9);
-    assert.equal(models["gpt-6.1-sol"].costUsd, codexCost);
+    assert.equal(models[codexModel].costUsd, codexCost);
 
     assert.ok(Math.abs(body.totals.costUsd - (0.11 * claudeLanes + codexCost)) < 1e-9);
     assert.equal(body.totals.costComplete, complete);
