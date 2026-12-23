@@ -13,6 +13,7 @@ import { runDeepReview } from "./deep-review.ts";
 import { runSynthesize } from "./synthesize.ts";
 import { startRun, finishRun, updatePr, getPr } from "./db.ts";
 import { readArtifact } from "./artifacts.ts";
+import { meterEngine } from "./usage.ts";
 
 export interface PipelineDeps {
   db: Database.Database;
@@ -29,17 +30,19 @@ async function recordStage<T>(
   prId: number,
   stage: string,
   aborted: () => boolean,
-  fn: () => Promise<T>,
+  fn: (meter: (engine: LlmEngine) => LlmEngine) => Promise<T>,
   onLog?: (prId: number, stage: string, chunk: string) => void,
+  pricing?: ReviewConfig["modelPricing"],
 ): Promise<T> {
   const rid = startRun(db, prId, stage);
+  const meter = (engine: LlmEngine) => meterEngine(engine, db, rid, pricing);
   const t0 = Date.now();
   console.log(`[pr ${prId}] ${stage} — started`);
   // Mirror stage transitions into the live log so the UI always shows
   // progress, even before an engine emits its first token.
   onLog?.(prId, stage, `[pipeline] ${stage} — started\n`);
   try {
-    const r = await fn();
+    const r = await fn(meter);
     finishRun(db, rid, "done");
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     console.log(`[pr ${prId}] ${stage} — done (${secs}s)`);
@@ -122,7 +125,7 @@ export async function runPipeline(deps: PipelineDeps, prId: number, signal?: Abo
   if (checkpoint()) return;
   if (resumeIdx <= 1) {
     try {
-      await recordStage(db, prId, "triage", aborted, () => runTriage({ db, exec, engine: claude, dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, claude.name), signal, timeoutMs: config.engineTimeoutMs, riskFlags: config.riskFlags }, prId), onLog);
+      await recordStage(db, prId, "triage", aborted, (meter) => runTriage({ db, exec, engine: meter(claude), dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, claude.name), signal, timeoutMs: config.engineTimeoutMs, riskFlags: config.riskFlags }, prId), onLog, config.modelPricing);
     } catch (err) { onStageError("triage", err); return; }
   }
 
@@ -134,8 +137,8 @@ export async function runPipeline(deps: PipelineDeps, prId: number, signal?: Abo
   // touches pr.stage/status — deep review owns those while both run.
   const planNeeded = resumeIdx <= 2 || !getPr(db, prId)?.reading_plan;
   const planPromise = planNeeded
-    ? recordStage(db, prId, "plan", aborted, () =>
-        runPlan({ db, exec, engine: claude, dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, claude.name), signal, timeoutMs: config.engineTimeoutMs }, prId), onLog)
+    ? recordStage(db, prId, "plan", aborted, (meter) =>
+        runPlan({ db, exec, engine: meter(claude), dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, claude.name), signal, timeoutMs: config.engineTimeoutMs }, prId), onLog, config.modelPricing)
         .catch((err) => {
           if (!aborted()) console.error(`plan stage failed for pr ${prId} (non-fatal)`, err);
         })
@@ -165,7 +168,7 @@ export async function runPipeline(deps: PipelineDeps, prId: number, signal?: Abo
     ? { thinking: { type: "adaptive" as const }, effort: config.finalizerEffort }
     : {};
   try {
-    await recordStage(db, prId, "synthesize", aborted, () => runSynthesize({ db, exec, finalizer, dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, finalizer.name), signal, timeoutMs: config.engineTimeoutMs, feedbackEnabled: config.feedbackLoop, ...finalizerThinking }, prId, raw), onLog);
+    await recordStage(db, prId, "synthesize", aborted, (meter) => runSynthesize({ db, exec, finalizer: meter(finalizer), dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, finalizer.name), signal, timeoutMs: config.engineTimeoutMs, feedbackEnabled: config.feedbackLoop, ...finalizerThinking }, prId, raw), onLog, config.modelPricing);
     hub.broadcast({ type: "findings_updated", prId });
   } catch (err) { onStageError("synthesize", err); return; }
 }

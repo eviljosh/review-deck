@@ -13,6 +13,7 @@ import { getPinnedDiff, baseLabel, liveLineageTip } from "./diff.ts";
 import { buildDimensionReviewPrompt, buildFullDiffReviewPrompt } from "./prompts.ts";
 import { agentJsonSources, parseAgentJson } from "./json.ts";
 import { stageArtifactDir, writeArtifacts } from "./artifacts.ts";
+import { meterEngine } from "./usage.ts";
 
 const rawFindingsSchema = z.object({
   findings: z.array(lenientFinding(findingSchema.omit({ engine: true, anchorable: true }))),
@@ -103,7 +104,7 @@ export async function runDeepReview(deps: DeepReviewDeps, prId: number): Promise
           }
         };
         try {
-          const res = await t.engine.run(
+          const res = await meterEngine(t.engine, db, rid, config.modelPricing).run(
             { system: t.system, prompt: t.prompt, workdir, ...(tip ? { additionalDirs: [tip.path] } : {}), ...engineModelOptions(config, t.engineName), maxTurns: 30, timeoutMs: config.engineTimeoutMs, signal: deps.signal },
             taskLog,
           );

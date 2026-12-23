@@ -78,6 +78,20 @@ export interface ReviewConfig {
    * checkout entirely (every downstream step no-ops on a null tip).
    */
   lineageTip: boolean;
+  /**
+   * Optional USD-per-million-token rates by model, used to price usage rows the
+   * engine reports without a cost (Codex). Keys are the recorded model labels.
+   * Claude rows keep the SDK's own estimate. Empty by default: unpriced rows stay null.
+   */
+  modelPricing?: Record<string, ModelRates>;
+}
+
+/** USD per million tokens. Reasoning tokens are priced as output (they are inside outputTokens). */
+export interface ModelRates {
+  input: number;
+  cachedInput: number;
+  cacheWrite?: number;
+  output: number;
 }
 
 export const DEFAULT_DIMENSIONS: DimensionDef[] = [

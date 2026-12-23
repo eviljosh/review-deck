@@ -39,6 +39,30 @@ CREATE TABLE IF NOT EXISTS runs (
   ended_at TEXT
 );
 
+-- Usage outlives its PR: purging a PR nulls run_id but keeps the copied lane and URL,
+-- so spend history stays complete.
+CREATE TABLE IF NOT EXISTS run_usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+  pr_id INTEGER,
+  pr_url TEXT,
+  lane TEXT NOT NULL,
+  run_started_at TEXT NOT NULL,
+  engine TEXT NOT NULL,
+  model TEXT NOT NULL,
+  turns INTEGER,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL,
+  recorded_at TEXT NOT NULL DEFAULT (datetime('now','subsec'))
+);
+CREATE INDEX IF NOT EXISTS run_usage_run ON run_usage(run_id);
+CREATE INDEX IF NOT EXISTS run_usage_pr ON run_usage(pr_id, run_started_at);
+CREATE INDEX IF NOT EXISTS run_usage_time ON run_usage(run_started_at);
+
 CREATE TABLE IF NOT EXISTS findings (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   pr_id INTEGER NOT NULL REFERENCES prs(id) ON DELETE CASCADE,
@@ -523,6 +547,73 @@ export function finishRun(db: Database.Database, runId: number, status: string, 
   db.prepare("UPDATE runs SET status = ?, error = ?, artifact_path = ?, ended_at = datetime('now','subsec') WHERE id = ?")
     .run(status, error ?? null, artifactPath ?? null, runId);
 }
+/**
+ * Records one engine report against a run, one row per model. A run can report
+ * more than once (a stage that retries its agent); readers sum the rows.
+ * `turns` is stored on the first model's row only, so sums do not multiply it.
+ */
+export function recordRunUsage(
+  db: Database.Database,
+  runId: number,
+  engine: string,
+  usage: import("./engines/types.ts").RunUsage,
+): void {
+  const run = db.prepare(
+    "SELECT r.pr_id, r.stage, r.started_at, p.url FROM runs r LEFT JOIN prs p ON p.id = r.pr_id WHERE r.id = ?",
+  ).get(runId) as { pr_id: number; stage: string; started_at: string; url: string | null } | undefined;
+  if (!run) throw new Error(`run ${runId} not found`);
+  const insert = db.prepare(
+    `INSERT INTO run_usage (run_id, pr_id, pr_url, lane, run_started_at, engine, model, turns,
+       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  db.transaction(() => {
+    usage.models.forEach((m, i) => insert.run(
+      runId, run.pr_id, run.url, run.stage, run.started_at, engine, m.model, i === 0 ? usage.turns : null, m.inputTokens, m.outputTokens,
+      m.cacheReadTokens, m.cacheWriteTokens, m.reasoningTokens, m.costUsd,
+    ));
+  })();
+}
+
+export interface RunUsageRow {
+  run_id: number | null;
+  pr_id: number | null;
+  pr_url: string | null;
+  stage: string;
+  /** Null once the run row was purged with its PR. */
+  status: string | null;
+  started_at: string;
+  engine: string;
+  model: string;
+  turns: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  reasoning_tokens: number;
+  cost_usd: number | null;
+}
+
+/** Returns usage rows joined to their runs, oldest first, optionally limited to one PR and a time window. */
+export function listRunUsage(
+  db: Database.Database,
+  filter: { prId?: number; since?: string; until?: string },
+): RunUsageRow[] {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (filter.prId !== undefined) { where.push("u.pr_id = ?"); params.push(filter.prId); }
+  if (filter.since) { where.push("u.run_started_at >= ?"); params.push(filter.since); }
+  if (filter.until) { where.push("u.run_started_at < ?"); params.push(filter.until); }
+  return db.prepare(
+    `SELECT u.run_id, u.pr_id, u.pr_url, u.lane AS stage, r.status, u.run_started_at AS started_at,
+       u.engine, u.model, u.turns, u.input_tokens, u.output_tokens, u.cache_read_tokens,
+       u.cache_write_tokens, u.reasoning_tokens, u.cost_usd
+     FROM run_usage u LEFT JOIN runs r ON r.id = u.run_id
+     ${where.length ? "WHERE " + where.join(" AND ") : ""}
+     ORDER BY u.run_started_at ASC, u.id ASC`,
+  ).all(...params) as RunUsageRow[];
+}
+
 export function listRuns(db: Database.Database, prId: number): import("../shared/types.ts").RunRecord[] {
   return db.prepare("SELECT * FROM runs WHERE pr_id = ? ORDER BY id ASC").all(prId) as import("../shared/types.ts").RunRecord[];
 }

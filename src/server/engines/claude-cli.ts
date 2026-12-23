@@ -2,6 +2,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import {
   AgentTimeoutError,
+  claudeResultUsage,
   type AgentMessage,
   type AgentRequest,
   type AgentResult,
@@ -187,6 +188,7 @@ export function makeClaudeCliEngine(
               }
             }
           } else if (msg.type === "result") {
+            req.onUsage?.(claudeResultUsage(msg));
             if (msg.is_error || (msg.subtype && msg.subtype !== "success")) {
               const detail = msg.result ? `: ${String(msg.result).slice(0, 400)}` : "";
               reject(new Error(`claude CLI run failed (${msg.subtype ?? "error"})${detail}`));

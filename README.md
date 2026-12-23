@@ -208,6 +208,21 @@ lower the pipelines limit if you hit subscription rate limits.
 The tool itself is repo-agnostic: nothing about a specific repo, codebase, or company is
 hardcoded.
 
+## Spend tracking
+
+Every agent run records its token use and estimated cost against its runs-timeline row (its lane, such as
+`triage` or `deep_review · claude/correctness`), split by model. Claude rows carry the SDK's cost estimate
+(`modelUsage.costUSD`, an estimate, not an invoice). Codex reports tokens only; its rows stay unpriced unless
+you save USD-per-million-token rates under `modelPricing` in the review config, keyed by model label.
+Usage rows survive PR deletion, so history stays complete. Runs that time out before the engine reports
+record nothing.
+
+- `GET /api/prs/:id/usage?since=&until=` — one PR: `totals`, `byLane`, `byModel`, `byLaneModel`, and `runs`.
+- `GET /api/usage?since=&until=` — every PR in the window, same groupings plus a PR count.
+
+`since`/`until` are ISO timestamps matched against run start. `costComplete: false` means some rows had no
+price, so `costUsd` understates the total.
+
 ## Other commands
 
 ```bash

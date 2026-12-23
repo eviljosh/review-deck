@@ -18,6 +18,27 @@ export type ThinkingConfig =
   | { type: "enabled"; budgetTokens: number }
   | { type: "disabled" };
 
+/**
+ * Token use and estimated cost of one model within one agent run.
+ * `costUsd` is null when the engine reports no price (Codex without a pricing row).
+ * `reasoningTokens` is already counted inside `outputTokens`.
+ */
+export interface ModelUsageRecord {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+  costUsd: number | null;
+}
+
+/** Usage reported at the end of one agent run, split by model. */
+export interface RunUsage {
+  turns: number | null;
+  models: ModelUsageRecord[];
+}
+
 export interface AgentRequest {
   system: string;
   prompt: string;
@@ -38,6 +59,11 @@ export interface AgentRequest {
   maxTurns?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * Receives the run's usage once the engine reports it, for successful and
+   * failed runs alike. Not called when the run dies before any report (timeout, crash).
+   */
+  onUsage?: (usage: RunUsage) => void;
 }
 
 export interface AgentResult {
@@ -68,6 +94,39 @@ export interface AgentMessage {
   result?: string;
   is_error?: boolean;
   errors?: string[];
+  num_turns?: number;
+  total_cost_usd?: number;
+  modelUsage?: Record<string, {
+    inputTokens?: number;
+    outputTokens?: number;
+    thinkingTokens?: number;
+    cacheReadInputTokens?: number;
+    cacheCreationInputTokens?: number;
+    costUSD?: number;
+  }>;
+}
+
+/** Converts a Claude result message into per-model usage. */
+export function claudeResultUsage(msg: AgentMessage): RunUsage {
+  const models = Object.entries(msg.modelUsage ?? {}).map(([model, u]): ModelUsageRecord => ({
+    model,
+    inputTokens: u.inputTokens ?? 0,
+    outputTokens: u.outputTokens ?? 0,
+    cacheReadTokens: u.cacheReadInputTokens ?? 0,
+    cacheWriteTokens: u.cacheCreationInputTokens ?? 0,
+    reasoningTokens: u.thinkingTokens ?? 0,
+    costUsd: u.costUSD ?? null,
+  }));
+  return { turns: msg.num_turns ?? null, models };
+}
+
+/** Token counts the Codex SDK reports for a completed turn. */
+export interface CodexUsage {
+  input_tokens: number;
+  cached_input_tokens: number;
+  cache_write_input_tokens?: number;
+  output_tokens: number;
+  reasoning_output_tokens?: number;
 }
 
 export type QueryFn = (args: {
@@ -89,4 +148,4 @@ export type CodexRunner = (input: {
   model?: string;
   reasoningEffort?: ReasoningEffort;
   signal?: AbortSignal;
-}) => Promise<{ text: string }>;
+}) => Promise<{ text: string; usage?: CodexUsage | null }>;
