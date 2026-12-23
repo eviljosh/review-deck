@@ -610,6 +610,13 @@ a:hover { text-decoration: underline; }
 .run-item:last-child { border-bottom: none; }
 .run-item .run-stage { flex: 1; }
 .run-item .run-dur { color: var(--text-muted); }
+.run-item .run-cost { min-width: 4.5em; text-align: right; }
+.runs-models {
+  display: flex; flex-wrap: wrap; gap: 4px 12px;
+  font-family: var(--mono); font-size: 11.5px; color: var(--text-muted);
+  margin: -4px 0 6px;
+}
+.cost { font-family: var(--mono); }
 
 /* ---------- live log ---------- */
 

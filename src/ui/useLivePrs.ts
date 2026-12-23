@@ -6,10 +6,13 @@ export function useLivePrs(): {
   prs: PrRecord[];
   logs: Record<number, string>;
   findingsBump: Record<number, number>;
+  /** Increments whenever any PR's costs may have changed. */
+  usageBump: number;
 } {
   const [prs, setPrs] = useState<PrRecord[]>([]);
   const [logs, setLogs] = useState<Record<number, string>>({});
   const [findingsBump, setFindingsBump] = useState<Record<number, number>>({});
+  const [usageBump, setUsageBump] = useState(0);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -32,6 +35,9 @@ export function useLivePrs(): {
           setLogs((prev) => ({ ...prev, [msg.prId]: (prev[msg.prId] ?? "") + msg.chunk }));
         } else if (msg.type === "findings_updated") {
           setFindingsBump((prev) => ({ ...prev, [msg.prId]: (prev[msg.prId] ?? 0) + 1 }));
+        } else if (msg.type === "usage_updated" || msg.type === "hello") {
+          // "hello" opens every (re)connect: catch up on costs recorded while disconnected.
+          setUsageBump((n) => n + 1);
         } else if (msg.type === "pr_log_reset") {
           setLogs((prev) => { const next = { ...prev }; delete next[msg.prId]; return next; });
         } else if (msg.type === "pr_deleted") {
@@ -55,5 +61,5 @@ export function useLivePrs(): {
     };
   }, []);
 
-  return { prs, logs, findingsBump };
+  return { prs, logs, findingsBump, usageBump };
 }

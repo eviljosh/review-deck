@@ -85,6 +85,34 @@ export function StatusBadges({ pr }: { pr: PrRecord }) {
   );
 }
 
+/** Formats a dollar amount; a trailing "+" marks a total that leaves out unpriced usage. */
+export function formatUsd(usd: number, complete = true): string {
+  const s = usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
+  return complete ? s : `${s}+`;
+}
+
+export function formatTokens(n: number): string {
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
+/** One line of token counts. Input excludes cache reads and writes, so the parts do not overlap. */
+export function tokenSummary(input: number, cacheRead: number, cacheWrite: number, output: number): string {
+  return `${formatTokens(input)} in + ${formatTokens(cacheRead)} cached + ${formatTokens(cacheWrite)} cache write · ${formatTokens(output)} out`;
+}
+
+/** Drops a provider prefix so "claude-sonnet-5-5" reads as "sonnet-5-5". */
+export function shortModel(model: string): string {
+  return model.replace(/^claude-/, "");
+}
+
+export function CostTag({ usd, complete }: { usd: number; complete: boolean }) {
+  return (
+    <span className="cost" title={complete ? "Estimated model cost" : "Estimated model cost; some usage had no price"}>
+      {formatUsd(usd, complete)}
+    </span>
+  );
+}
+
 export function DiffStat({ pr }: { pr: PrRecord }) {
   if (pr.additions == null && pr.deletions == null) return null;
   return (

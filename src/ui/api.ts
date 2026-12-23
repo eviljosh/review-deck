@@ -149,6 +149,33 @@ export async function getRuns(id: number): Promise<RunRecord[]> {
   return res.json();
 }
 
+export interface UsageModelRow {
+  engine: string;
+  model: string;
+  turns: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  reasoning_tokens: number;
+  cost_usd: number | null;
+}
+export interface UsageTotals { runs: number; costUsd: number; costComplete: boolean; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
+export interface PrUsage {
+  totals: UsageTotals;
+  byModel: Array<{ engine: string; model: string } & UsageTotals>;
+  runs: Array<{ runId: number | null; lane: string; costUsd: number; costComplete: boolean; models: UsageModelRow[] }>;
+}
+export async function getUsage(id: number): Promise<PrUsage | null> {
+  const res = await fetch(`/api/prs/${id}/usage`);
+  return res.ok ? res.json() : null;
+}
+export type PrCosts = Record<number, { costUsd: number; costComplete: boolean }>;
+export async function getPrCosts(): Promise<PrCosts> {
+  const res = await fetch("/api/usage/prs");
+  return res.ok ? res.json() : {};
+}
+
 export interface RunOutput {
   stage: string;
   status: string;

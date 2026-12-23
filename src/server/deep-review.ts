@@ -28,6 +28,8 @@ export interface DeepReviewDeps {
   dataDir: string;
   onUpdate: (pr: PrRecord) => void;
   onLog?: (prId: number, stage: string, chunk: string) => void;
+  /** Called whenever a task's usage is saved, so the UI can refresh costs. */
+  onUsageRecorded?: () => void;
   signal?: AbortSignal;
 }
 
@@ -104,7 +106,7 @@ export async function runDeepReview(deps: DeepReviewDeps, prId: number): Promise
           }
         };
         try {
-          const res = await meterEngine(t.engine, db, rid, config.modelPricing).run(
+          const res = await meterEngine(t.engine, db, rid, config.modelPricing, deps.onUsageRecorded).run(
             { system: t.system, prompt: t.prompt, workdir, ...(tip ? { additionalDirs: [tip.path] } : {}), ...engineModelOptions(config, t.engineName), maxTurns: 30, timeoutMs: config.engineTimeoutMs, signal: deps.signal },
             taskLog,
           );

@@ -8,6 +8,8 @@ import {
   getFindings,
   getRunOutput,
   getRuns,
+  getUsage,
+  type PrUsage,
   refreshStatus,
   retryPr,
   setAllFindingsSelected,
@@ -15,7 +17,7 @@ import {
   setFindingSelected,
   unarchivePr,
 } from "./api.ts";
-import { DangerBadge, DiffStat, Md, StageBadge, StatusBadges, StatusPill } from "./bits.tsx";
+import { CostTag, DangerBadge, DiffStat, Md, StageBadge, StatusBadges, StatusPill, formatUsd, shortModel, tokenSummary } from "./bits.tsx";
 import { FlowDelta, parseFlowDelta } from "./FlowDelta.tsx";
 import { PostControls, usePreface } from "./PostControls.tsx";
 import { Walkthrough } from "./Walkthrough.tsx";
@@ -139,11 +141,13 @@ export function PrDetail({
   pr,
   log,
   findingsBump,
+  usageBump,
   onClose,
 }: {
   pr: PrRecord;
   log: string;
   findingsBump: number | undefined;
+  usageBump: number;
   onClose: () => void;
 }) {
   const reasons = parseList(pr.danger_reasons);
@@ -184,16 +188,31 @@ export function PrDetail({
   }
 
   const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [usage, setUsage] = useState<PrUsage | null>(null);
+  // Clear on switch: this component is reused across PRs, so a failed or slow
+  // request must not leave the previous PR's runs and costs on screen.
   useEffect(() => {
-    getRuns(pr.id).then(setRuns).catch(() => {});
-  }, [pr.id, findingsBump]);
+    setRuns([]);
+    setUsage(null);
+  }, [pr.id]);
+  // Each caller aborts its signal on cleanup so replies for a previous PR are dropped.
+  const loadRuns = (signal: AbortSignal) => {
+    getRuns(pr.id).then((r) => { if (!signal.aborted) setRuns(r); }).catch(() => {});
+    getUsage(pr.id).then((u) => { if (!signal.aborted) setUsage(u); }).catch(() => {});
+  };
+  useEffect(() => {
+    const ctl = new AbortController();
+    loadRuns(ctl.signal);
+    return () => ctl.abort();
+  }, [pr.id, findingsBump, usageBump, pr.status]);
 
   // While a pipeline is running, poll the runs timeline so new stages and
   // engine sub-runs appear live (there's no per-run WS event).
   useEffect(() => {
     if (pr.status !== "running") return;
-    const t = setInterval(() => getRuns(pr.id).then(setRuns).catch(() => {}), 3000);
-    return () => clearInterval(t);
+    const ctl = new AbortController();
+    const t = setInterval(() => loadRuns(ctl.signal), 3000);
+    return () => { clearInterval(t); ctl.abort(); };
   }, [pr.id, pr.status]);
 
   // Expanded run output (click a run row to inspect its persisted stream).
@@ -242,6 +261,7 @@ export function PrDetail({
     return () => clearInterval(t);
   }, [isRunning]);
   const runningRun = runs.find((r) => r.status === "running");
+  const runCost = new Map((usage?.runs ?? []).flatMap((u) => (u.runId === null ? [] : [[u.runId, u] as const])));
 
   return (
     <div className="detail">
@@ -475,10 +495,25 @@ export function PrDetail({
                   claude via {pr.claude_transport}
                 </span>
               )}
+              {usage && usage.totals.runs > 0 && (
+                <span className="runs-transport">
+                  total <CostTag usd={usage.totals.costUsd} complete={usage.totals.costComplete} />
+                </span>
+              )}
             </h3>
+            {usage && usage.byModel.length > 0 && (
+              <div className="runs-models">
+                {usage.byModel.map((m) => (
+                  <span key={`${m.engine}/${m.model}`} title={`${m.runs} run(s) · ${tokenSummary(m.inputTokens, m.cacheReadTokens, m.cacheWriteTokens, m.outputTokens)}`}>
+                    {shortModel(m.model)} {formatUsd(m.costUsd, m.costComplete)}
+                  </span>
+                ))}
+              </div>
+            )}
             <ul className="runs">
               {runs.map((r) => {
                 const duration = formatDuration(r.started_at, r.ended_at);
+                const spend = runCost.get(r.id);
                 const inspectable = !!r.error || !!r.artifact_path;
                 return (
                   <li key={r.id}>
@@ -494,6 +529,12 @@ export function PrDetail({
                       ) : r.status === "running" ? (
                         <span className="run-dur">{liveElapsed(r.started_at, now)}</span>
                       ) : null}
+                      {spend && (
+                        <span className="run-dur run-cost" title={spend.models.map((m) =>
+                          `${shortModel(m.model)}: ${m.cost_usd === null ? "unpriced" : formatUsd(m.cost_usd)} · ${tokenSummary(m.input_tokens, m.cache_read_tokens, m.cache_write_tokens, m.output_tokens)}`).join("\n")}>
+                          {formatUsd(spend.costUsd, spend.costComplete)}
+                        </span>
+                      )}
                       {r.error && <span className="run-dur" title={r.error}>⚠</span>}
                       {inspectable && <span className="run-dur">{runView?.rid === r.id ? "▾" : "▸"}</span>}
                     </div>

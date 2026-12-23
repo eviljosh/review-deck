@@ -8,9 +8,9 @@ import type { Exec } from "./exec.ts";
 import type { WsHub } from "./ws.ts";
 import type { LlmEngine } from "./engines/types.ts";
 import { makeClaudeCliEngine } from "./engines/claude-cli.ts";
-import { loadReviewConfig, saveReviewConfig, type ReviewConfig } from "./review-config.ts";
+import { DEFAULT_MODEL_PRICING, loadReviewConfig, saveReviewConfig, type ReviewConfig } from "./review-config.ts";
 import { createPrBodySchema, type PrRecord, type ReviewEvent, type Stage } from "../shared/types.ts";
-import { findPrByUrl, getPr, insertPr, listPrs, listFindings, listRuns, getSetting, setSetting, setFindingSelected, setAllFindingsSelected, updateFindingText, DEFAULT_PREFACE_KEY, updatePr, deletePr, setArchived, listArchivedOlderThan, markSeen, listRepoConfigs, getRepoConfig, upsertRepoConfig, insertComment, listComments, deleteComment, updateCommentBody, replaceFindings, countPrsUsingTip, listRunUsage } from "./db.ts";
+import { findPrByUrl, getPr, insertPr, listPrs, listFindings, listRuns, getSetting, setSetting, setFindingSelected, setAllFindingsSelected, updateFindingText, DEFAULT_PREFACE_KEY, updatePr, deletePr, setArchived, listArchivedOlderThan, markSeen, listRepoConfigs, getRepoConfig, upsertRepoConfig, insertComment, listComments, deleteComment, updateCommentBody, replaceFindings, countPrsUsingTip, listRunUsage, usageCostByPr } from "./db.ts";
 import { summarizeUsage, toDbTime, usageByRun } from "./usage.ts";
 import { getPinnedDiff } from "./diff.ts";
 import { removeArtifacts, stageArtifactDir, writeArtifacts } from "./artifacts.ts";
@@ -356,6 +356,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const rows = listRunUsage(db, { prId: id, since, until });
     return { prId: id, ...summarizeUsage(rows), runs: usageByRun(rows) };
   });
+
+  // Each PR's total cost, keyed by PR id, for the list view. costComplete is false when a row had no price.
+  app.get("/api/usage/prs", async () =>
+    Object.fromEntries(usageCostByPr(db).map((r) => [r.pr_id, { costUsd: r.cost_usd, costComplete: r.unpriced === 0 }])));
+
+  // Effective USD-per-million-token rates: defaults overlaid with saved rows. Lets other tools price their own tokens.
+  app.get("/api/pricing", async () => ({ ...DEFAULT_MODEL_PRICING, ...(loadReviewConfig(db).modelPricing ?? {}) }));
 
   // Spend across every PR in a window, including PRs since purged.
   app.get<{ Querystring: { since?: string; until?: string } }>("/api/usage", async (req, reply) => {

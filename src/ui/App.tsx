@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import type { PrRecord } from "../shared/types.ts";
-import { createPrs, markSeen, purgeArchived } from "./api.ts";
+import { createPrs, getPrCosts, markSeen, purgeArchived, type PrCosts } from "./api.ts";
 import { useLivePrs } from "./useLivePrs.ts";
 import { PrDetail } from "./PrDetail.tsx";
 import { Settings } from "./Settings.tsx";
-import { DANGER_RANK, DangerBadge, DiffStat, Md, StageBadge, StatusBadges, StatusPill, dangerClass, isUnseen } from "./bits.tsx";
+import { CostTag, DANGER_RANK, DangerBadge, DiffStat, Md, StageBadge, StatusBadges, StatusPill, dangerClass, isUnseen } from "./bits.tsx";
 
 type SortKey = "danger" | "recent" | "repo";
 
-function PrCard({ pr, selected, onSelect }: { pr: PrRecord; selected: boolean; onSelect: () => void }) {
+function PrCard({ pr, selected, onSelect, cost }: { pr: PrRecord; selected: boolean; onSelect: () => void; cost?: PrCosts[number] }) {
   const unseen = isUnseen(pr);
   return (
     <div
@@ -23,6 +23,7 @@ function PrCard({ pr, selected, onSelect }: { pr: PrRecord; selected: boolean; o
       <div className="pr-meta">
         {pr.owner}/{pr.repo}
         {pr.author ? ` · ${pr.author}` : ""} · <DiffStat pr={pr} />
+        {cost && <> · <CostTag usd={cost.costUsd} complete={cost.costComplete} /></>}
       </div>
       {pr.headline && <div className="pr-headline"><Md inline>{pr.headline}</Md></div>}
       <div className="pr-tags">
@@ -51,7 +52,16 @@ function hashPrId(): number | null {
 }
 
 export function App() {
-  const { prs, logs, findingsBump } = useLivePrs();
+  const { prs, logs, findingsBump, usageBump } = useLivePrs();
+
+  // Refetch when usage is recorded or a PR changes state, ignoring replies a newer request replaced.
+  const [costs, setCosts] = useState<PrCosts>({});
+  const costKey = prs.map((p) => `${p.id}:${p.stage}:${p.status}`).join(",");
+  useEffect(() => {
+    let live = true;
+    getPrCosts().then((c) => { if (live) setCosts(c); }).catch(() => {});
+    return () => { live = false; };
+  }, [costKey, usageBump]);
   const [text, setText] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -210,7 +220,7 @@ export function App() {
             </div>
           ) : (
             visible.map((pr) => (
-              <PrCard key={pr.id} pr={pr} selected={pr.id === selected} onSelect={() => select(pr.id)} />
+              <PrCard key={pr.id} pr={pr} cost={costs[pr.id]} selected={pr.id === selected} onSelect={() => select(pr.id)} />
             ))
           )}
         </div>
@@ -220,6 +230,7 @@ export function App() {
             pr={sel}
             log={logs[sel.id] ?? ""}
             findingsBump={findingsBump[sel.id]}
+            usageBump={usageBump}
             onClose={deselect}
           />
         )}
