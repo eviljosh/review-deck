@@ -10,7 +10,8 @@ import type { LlmEngine } from "./engines/types.ts";
 import { makeClaudeCliEngine } from "./engines/claude-cli.ts";
 import { loadReviewConfig, saveReviewConfig, type ReviewConfig } from "./review-config.ts";
 import { createPrBodySchema, type PrRecord, type ReviewEvent, type Stage } from "../shared/types.ts";
-import { findPrByUrl, getPr, insertPr, listPrs, listFindings, listRuns, getSetting, setSetting, setFindingSelected, setAllFindingsSelected, updateFindingText, DEFAULT_PREFACE_KEY, updatePr, deletePr, setArchived, listArchivedOlderThan, markSeen, listRepoConfigs, getRepoConfig, upsertRepoConfig, insertComment, listComments, deleteComment, updateCommentBody, replaceFindings, countPrsUsingTip } from "./db.ts";
+import { findPrByUrl, getPr, insertPr, listPrs, listFindings, listRuns, getSetting, setSetting, setFindingSelected, setAllFindingsSelected, updateFindingText, DEFAULT_PREFACE_KEY, updatePr, deletePr, setArchived, listArchivedOlderThan, markSeen, listRepoConfigs, getRepoConfig, upsertRepoConfig, insertComment, listComments, deleteComment, updateCommentBody, replaceFindings, countPrsUsingTip, listRunUsage } from "./db.ts";
+import { summarizeUsage, toDbTime, usageByRun } from "./usage.ts";
 import { getPinnedDiff } from "./diff.ts";
 import { removeArtifacts, stageArtifactDir, writeArtifacts } from "./artifacts.ts";
 import { buildReviewMarkdown } from "../shared/review-markdown.ts";
@@ -343,6 +344,25 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || !getPr(db, id)) return reply.code(404).send({ error: "pr not found" });
     return listRuns(db, id);
+  });
+
+  // Spend for one PR: totals by lane, by model and by lane+model, plus each run.
+  // since/until (ISO) window by run start, so a caller can isolate one review round.
+  app.get<{ Params: { id: string }; Querystring: { since?: string; until?: string } }>("/api/prs/:id/usage", async (req, reply) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || !getPr(db, id)) return reply.code(404).send({ error: "pr not found" });
+    const since = toDbTime(req.query.since), until = toDbTime(req.query.until);
+    if (since === null || until === null) return reply.code(400).send({ error: "since/until must be ISO timestamps" });
+    const rows = listRunUsage(db, { prId: id, since, until });
+    return { prId: id, ...summarizeUsage(rows), runs: usageByRun(rows) };
+  });
+
+  // Spend across every PR in a window, including PRs since purged.
+  app.get<{ Querystring: { since?: string; until?: string } }>("/api/usage", async (req, reply) => {
+    const since = toDbTime(req.query.since), until = toDbTime(req.query.until);
+    if (since === null || until === null) return reply.code(400).send({ error: "since/until must be ISO timestamps" });
+    const rows = listRunUsage(db, { since, until });
+    return { prs: new Set(rows.map((r) => r.pr_url ?? r.pr_id)).size, ...summarizeUsage(rows) };
   });
 
   // Persisted output of a single run (e.g. a failed deep-review engine task),

@@ -1,6 +1,7 @@
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import {
   AgentTimeoutError,
+  claudeResultUsage,
   type AgentMessage,
   type AgentRequest,
   type AgentResult,
@@ -81,6 +82,7 @@ export function makeClaudeEngine(queryImpl: QueryFn = realQuery): LlmEngine {
               }
             }
           } else if (msg.type === "result") {
+            req.onUsage?.(claudeResultUsage(msg));
             if (msg.subtype && msg.subtype !== "success") {
               const detail = msg.errors?.length ? `: ${msg.errors.join("; ")}` : "";
               throw new Error(`agent run failed (${msg.subtype})${detail}`);

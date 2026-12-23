@@ -208,6 +208,25 @@ lower the pipelines limit if you hit subscription rate limits.
 The tool itself is repo-agnostic: nothing about a specific repo, codebase, or company is
 hardcoded.
 
+## Spend tracking
+
+Every agent run records its token use and estimated cost against its runs-timeline row (its lane, such as
+`triage` or `deep_review · claude/correctness`), split by model. Claude rows carry the SDK's cost estimate
+(`modelUsage.costUSD`, an estimate, not an invoice). Codex reports tokens only; its rows are priced from
+the OpenAI list prices in `DEFAULT_MODEL_PRICING` (`src/server/review-config.ts`). To override a model or add one,
+save USD-per-million-token rates under `modelPricing` in the review config, keyed by model label. Models with no
+rates stay unpriced.
+Rates apply when a run is recorded; saving them later does not reprice earlier rows.
+Usage rows survive PR deletion, so history stays complete. An agent call that has not reported (still running,
+timed out or crashed) appears as an unpriced row with zero tokens. `inputTokens` excludes cache reads and writes
+for both engines.
+
+- `GET /api/prs/:id/usage?since=&until=` — one PR: `totals`, `byLane`, `byModel`, `byLaneModel`, and `runs`.
+- `GET /api/usage?since=&until=` — every PR in the window, same groupings plus a PR count.
+
+`since`/`until` are ISO timestamps matched against run start. `costComplete: false` means some agent calls were
+unpriced or never reported usage, so `costUsd` understates the total.
+
 ## Other commands
 
 ```bash
