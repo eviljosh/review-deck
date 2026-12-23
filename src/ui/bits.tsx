@@ -95,6 +95,11 @@ export function formatTokens(n: number): string {
   return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 }
 
+/** One line of token counts. Input excludes cache reads and writes, so the parts do not overlap. */
+export function tokenSummary(input: number, cacheRead: number, cacheWrite: number, output: number): string {
+  return `${formatTokens(input)} in + ${formatTokens(cacheRead)} cached + ${formatTokens(cacheWrite)} cache write · ${formatTokens(output)} out`;
+}
+
 /** Drops a provider prefix so "claude-sonnet-5-5" reads as "sonnet-5-5". */
 export function shortModel(model: string): string {
   return model.replace(/^claude-/, "");

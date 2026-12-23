@@ -48,7 +48,7 @@ async function reviewOnePr(config: ReviewConfig, codexModel = "gpt-6.1-sol") {
   const post = await app.inject({ method: "POST", url: "/api/prs", payload: { urls: ["https://github.com/o/r/pull/5"] } });
   const id = post.json().created[0].id as number;
   for (let waited = 0; waited < 2000 && !received.some((m) => m.type === "findings_updated"); waited += 20) await setTimeout(20);
-  return { d, app, id };
+  return { d, app, id, received };
 }
 
 const priced = { ...DEFAULT_REVIEW_CONFIG, modelPricing: { "gpt-6.1-sol": { input: 3, cachedInput: 0.2, output: 8 } } };
@@ -135,10 +135,10 @@ test("codex cache reads and writes are each priced once", async () => {
   assert.ok(Math.abs(cost({ input: 2, cachedInput: 0.2, output: 8 }) - 2.08) < 1e-9, "writes default to the input rate");
 });
 
-function meteredRun(engine: LlmEngine) {
+function meteredRun(engine: LlmEngine, onRecorded?: () => void) {
   const db = openDb(":memory:");
   const pr = insertPr(db, { url: "https://github.com/o/r/pull/1", owner: "o", repo: "r", number: 1 });
-  return { metered: meterEngine(engine, db, startRun(db, pr.id, "triage"), undefined), totals: () => summarizeUsage(listRunUsage(db, {})).totals };
+  return { metered: meterEngine(engine, db, startRun(db, pr.id, "triage"), undefined, onRecorded), totals: () => summarizeUsage(listRunUsage(db, {})).totals };
 }
 const request = { system: "s", prompt: "p", workdir: "/wt" };
 const resultMsg = (costUSD: number): AgentMessage =>
@@ -168,12 +168,15 @@ test("a call that fails without reporting leaves the totals incomplete", async (
 test("a timed-out call is incomplete until a late report replaces its row", async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  const { metered, totals } = meteredRun(makeClaudeEngine(async function* () { await gate; yield resultMsg(1); }));
+  let recorded = 0;
+  const { metered, totals } = meteredRun(makeClaudeEngine(async function* () { await gate; yield resultMsg(1); }), () => { recorded++; });
   await assert.rejects(metered.run({ ...request, timeoutMs: 10 }, () => {}));
   assert.deepEqual([totals().runs, totals().costUsd, totals().costComplete], [1, 0, false]);
+  assert.equal(recorded, 1);
   release();
   await setTimeout(10);
   assert.deepEqual([totals().runs, totals().costUsd, totals().costComplete], [1, 1, true]);
+  assert.equal(recorded, 2, "the late report also notifies");
 });
 
 test("GET /api/usage/prs gives each PR's total and GET /api/pricing overlays saved rates on the defaults", async () => {
@@ -187,4 +190,12 @@ test("GET /api/usage/prs gives each PR's total and GET /api/pricing overlays sav
   const pricing = (await app.inject({ method: "GET", url: "/api/pricing" })).json();
   assert.deepEqual(pricing["custom-model"], { input: 1, cachedInput: 0.1, output: 2 });
   assert.ok(pricing["gpt-6.1-sol"], "defaults stay visible");
+});
+
+test("every lane announces saved usage to connected clients", async () => {
+  const { id, received } = await reviewOnePr(DEFAULT_REVIEW_CONFIG);
+  const updates = received.filter((m) => m.type === "usage_updated");
+  // Each lane saves a placeholder row and then its report: triage, plan, synthesize, codex and one per dimension.
+  assert.equal(updates.length, 2 * (DEFAULT_REVIEW_CONFIG.dimensions.length + 4));
+  assert.ok(updates.every((m) => m.prId === id));
 });

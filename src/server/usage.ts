@@ -31,12 +31,14 @@ function hasUsage(usage: RunUsage): boolean {
  *
  * Every call starts as an unpriced, zero-token row, so one that never reports
  * (timeout, crash) still marks its totals incomplete. Reports replace that row.
+ * `onRecorded` fires after each saved row, including reports that arrive after a timeout.
  */
 export function meterEngine(
   engine: LlmEngine,
   db: Database.Database,
   runId: number,
   pricing: Record<string, ModelRates> | undefined,
+  onRecorded?: () => void,
 ): LlmEngine {
   return {
     name: engine.name,
@@ -46,6 +48,7 @@ export function meterEngine(
       const record = (usage: RunUsage) => {
         try {
           rowIds = recordRunUsage(db, runId, engine.name, usage, rowIds);
+          onRecorded?.();
         } catch (err) {
           console.error(`usage: failed to record run ${runId}`, err);
         }

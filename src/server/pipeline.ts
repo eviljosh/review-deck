@@ -33,9 +33,10 @@ async function recordStage<T>(
   fn: (meter: (engine: LlmEngine) => LlmEngine) => Promise<T>,
   onLog?: (prId: number, stage: string, chunk: string) => void,
   pricing?: ReviewConfig["modelPricing"],
+  onUsageRecorded?: () => void,
 ): Promise<T> {
   const rid = startRun(db, prId, stage);
-  const meter = (engine: LlmEngine) => meterEngine(engine, db, rid, pricing);
+  const meter = (engine: LlmEngine) => meterEngine(engine, db, rid, pricing, onUsageRecorded);
   const t0 = Date.now();
   console.log(`[pr ${prId}] ${stage} — started`);
   // Mirror stage transitions into the live log so the UI always shows
@@ -79,6 +80,7 @@ export async function runPipeline(deps: PipelineDeps, prId: number, signal?: Abo
   const { db, exec: baseExec, claude, codex, config, dataDir, hub } = deps;
   const onUpdate = (pr: PrRecord) => hub.broadcast({ type: "pr_updated", pr });
   const onLog = (id: number, stage: string, chunk: string) => hub.broadcast({ type: "pr_log", prId: id, stage, chunk });
+  const onUsageRecorded = () => hub.broadcast({ type: "usage_updated", prId });
   const aborted = () => signal?.aborted ?? false;
 
   // Where to start: a retry of a PR that failed/cancelled mid-pipeline resumes
@@ -125,7 +127,7 @@ export async function runPipeline(deps: PipelineDeps, prId: number, signal?: Abo
   if (checkpoint()) return;
   if (resumeIdx <= 1) {
     try {
-      await recordStage(db, prId, "triage", aborted, (meter) => runTriage({ db, exec, engine: meter(claude), dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, claude.name), signal, timeoutMs: config.engineTimeoutMs, riskFlags: config.riskFlags }, prId), onLog, config.modelPricing);
+      await recordStage(db, prId, "triage", aborted, (meter) => runTriage({ db, exec, engine: meter(claude), dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, claude.name), signal, timeoutMs: config.engineTimeoutMs, riskFlags: config.riskFlags }, prId), onLog, config.modelPricing, onUsageRecorded);
     } catch (err) { onStageError("triage", err); return; }
   }
 
@@ -138,7 +140,7 @@ export async function runPipeline(deps: PipelineDeps, prId: number, signal?: Abo
   const planNeeded = resumeIdx <= 2 || !getPr(db, prId)?.reading_plan;
   const planPromise = planNeeded
     ? recordStage(db, prId, "plan", aborted, (meter) =>
-        runPlan({ db, exec, engine: meter(claude), dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, claude.name), signal, timeoutMs: config.engineTimeoutMs }, prId), onLog, config.modelPricing)
+        runPlan({ db, exec, engine: meter(claude), dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, claude.name), signal, timeoutMs: config.engineTimeoutMs }, prId), onLog, config.modelPricing, onUsageRecorded)
         .catch((err) => {
           if (!aborted()) console.error(`plan stage failed for pr ${prId} (non-fatal)`, err);
         })
@@ -151,7 +153,7 @@ export async function runPipeline(deps: PipelineDeps, prId: number, signal?: Abo
     onLog(prId, "synthesize", `[pipeline] reusing ${raw.length} raw finding(s) from the previous deep review\n`);
   } else {
     try {
-      raw = await recordStage(db, prId, "deep_review", aborted, () => runDeepReview({ db, exec, claude, codex, config, dataDir, onUpdate, onLog, signal }, prId), onLog);
+      raw = await recordStage(db, prId, "deep_review", aborted, () => runDeepReview({ db, exec, claude, codex, config, dataDir, onUpdate, onLog, onUsageRecorded, signal }, prId), onLog);
     } catch (err) { onStageError("deep review", err); return; }
   }
 
@@ -168,7 +170,7 @@ export async function runPipeline(deps: PipelineDeps, prId: number, signal?: Abo
     ? { thinking: { type: "adaptive" as const }, effort: config.finalizerEffort }
     : {};
   try {
-    await recordStage(db, prId, "synthesize", aborted, (meter) => runSynthesize({ db, exec, finalizer: meter(finalizer), dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, finalizer.name), signal, timeoutMs: config.engineTimeoutMs, feedbackEnabled: config.feedbackLoop, ...finalizerThinking }, prId, raw), onLog, config.modelPricing);
+    await recordStage(db, prId, "synthesize", aborted, (meter) => runSynthesize({ db, exec, finalizer: meter(finalizer), dataDir, onUpdate, onLog, modelOptions: engineModelOptions(config, finalizer.name), signal, timeoutMs: config.engineTimeoutMs, feedbackEnabled: config.feedbackLoop, ...finalizerThinking }, prId, raw), onLog, config.modelPricing, onUsageRecorded);
     hub.broadcast({ type: "findings_updated", prId });
   } catch (err) { onStageError("synthesize", err); return; }
 }

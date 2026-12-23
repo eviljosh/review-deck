@@ -52,14 +52,16 @@ function hashPrId(): number | null {
 }
 
 export function App() {
-  const { prs, logs, findingsBump } = useLivePrs();
+  const { prs, logs, findingsBump, usageBump } = useLivePrs();
 
-  // Costs change only when a stage starts or ends, so refetch on those transitions.
+  // Refetch when usage is recorded or a PR changes state, ignoring replies a newer request replaced.
   const [costs, setCosts] = useState<PrCosts>({});
   const costKey = prs.map((p) => `${p.id}:${p.stage}:${p.status}`).join(",");
   useEffect(() => {
-    getPrCosts().then(setCosts).catch(() => {});
-  }, [costKey]);
+    let live = true;
+    getPrCosts().then((c) => { if (live) setCosts(c); }).catch(() => {});
+    return () => { live = false; };
+  }, [costKey, usageBump]);
   const [text, setText] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -228,6 +230,7 @@ export function App() {
             pr={sel}
             log={logs[sel.id] ?? ""}
             findingsBump={findingsBump[sel.id]}
+            usageBump={usageBump}
             onClose={deselect}
           />
         )}

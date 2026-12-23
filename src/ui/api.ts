@@ -160,7 +160,7 @@ export interface UsageModelRow {
   reasoning_tokens: number;
   cost_usd: number | null;
 }
-export interface UsageTotals { runs: number; costUsd: number; costComplete: boolean; inputTokens: number; outputTokens: number; cacheReadTokens: number }
+export interface UsageTotals { runs: number; costUsd: number; costComplete: boolean; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 export interface PrUsage {
   totals: UsageTotals;
   byModel: Array<{ engine: string; model: string } & UsageTotals>;

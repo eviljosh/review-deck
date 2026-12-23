@@ -233,6 +233,7 @@ export type WsMessage =
   | { type: "pr_updated"; pr: PrRecord }
   | { type: "pr_log"; prId: number; stage: string; chunk: string }
   | { type: "findings_updated"; prId: number }
+  | { type: "usage_updated"; prId: number }
   | { type: "pr_log_reset"; prId: number }
   | { type: "pr_deleted"; prId: number }
   | { type: "hello" };

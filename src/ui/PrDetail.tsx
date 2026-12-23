@@ -17,7 +17,7 @@ import {
   setFindingSelected,
   unarchivePr,
 } from "./api.ts";
-import { CostTag, DangerBadge, DiffStat, Md, StageBadge, StatusBadges, StatusPill, formatTokens, formatUsd, shortModel } from "./bits.tsx";
+import { CostTag, DangerBadge, DiffStat, Md, StageBadge, StatusBadges, StatusPill, formatUsd, shortModel, tokenSummary } from "./bits.tsx";
 import { FlowDelta, parseFlowDelta } from "./FlowDelta.tsx";
 import { PostControls, usePreface } from "./PostControls.tsx";
 import { Walkthrough } from "./Walkthrough.tsx";
@@ -141,11 +141,13 @@ export function PrDetail({
   pr,
   log,
   findingsBump,
+  usageBump,
   onClose,
 }: {
   pr: PrRecord;
   log: string;
   findingsBump: number | undefined;
+  usageBump: number;
   onClose: () => void;
 }) {
   const reasons = parseList(pr.danger_reasons);
@@ -187,18 +189,30 @@ export function PrDetail({
 
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [usage, setUsage] = useState<PrUsage | null>(null);
-  const loadRuns = () => {
-    getRuns(pr.id).then(setRuns).catch(() => {});
-    getUsage(pr.id).then(setUsage).catch(() => {});
+  // Clear on switch: this component is reused across PRs, so a failed or slow
+  // request must not leave the previous PR's runs and costs on screen.
+  useEffect(() => {
+    setRuns([]);
+    setUsage(null);
+  }, [pr.id]);
+  // Each caller aborts its signal on cleanup so replies for a previous PR are dropped.
+  const loadRuns = (signal: AbortSignal) => {
+    getRuns(pr.id).then((r) => { if (!signal.aborted) setRuns(r); }).catch(() => {});
+    getUsage(pr.id).then((u) => { if (!signal.aborted) setUsage(u); }).catch(() => {});
   };
-  useEffect(loadRuns, [pr.id, findingsBump, pr.status]);
+  useEffect(() => {
+    const ctl = new AbortController();
+    loadRuns(ctl.signal);
+    return () => ctl.abort();
+  }, [pr.id, findingsBump, usageBump, pr.status]);
 
   // While a pipeline is running, poll the runs timeline so new stages and
   // engine sub-runs appear live (there's no per-run WS event).
   useEffect(() => {
     if (pr.status !== "running") return;
-    const t = setInterval(loadRuns, 3000);
-    return () => clearInterval(t);
+    const ctl = new AbortController();
+    const t = setInterval(() => loadRuns(ctl.signal), 3000);
+    return () => { clearInterval(t); ctl.abort(); };
   }, [pr.id, pr.status]);
 
   // Expanded run output (click a run row to inspect its persisted stream).
@@ -490,7 +504,7 @@ export function PrDetail({
             {usage && usage.byModel.length > 0 && (
               <div className="runs-models">
                 {usage.byModel.map((m) => (
-                  <span key={`${m.engine}/${m.model}`} title={`${m.runs} run(s) · ${formatTokens(m.inputTokens)} in + ${formatTokens(m.cacheReadTokens)} cached · ${formatTokens(m.outputTokens)} out`}>
+                  <span key={`${m.engine}/${m.model}`} title={`${m.runs} run(s) · ${tokenSummary(m.inputTokens, m.cacheReadTokens, m.cacheWriteTokens, m.outputTokens)}`}>
                     {shortModel(m.model)} {formatUsd(m.costUsd, m.costComplete)}
                   </span>
                 ))}
@@ -517,7 +531,7 @@ export function PrDetail({
                       ) : null}
                       {spend && (
                         <span className="run-dur run-cost" title={spend.models.map((m) =>
-                          `${shortModel(m.model)}: ${m.cost_usd === null ? "unpriced" : formatUsd(m.cost_usd)} · ${formatTokens(m.input_tokens)} in + ${formatTokens(m.cache_read_tokens)} cached · ${formatTokens(m.output_tokens)} out`).join("\n")}>
+                          `${shortModel(m.model)}: ${m.cost_usd === null ? "unpriced" : formatUsd(m.cost_usd)} · ${tokenSummary(m.input_tokens, m.cache_read_tokens, m.cache_write_tokens, m.output_tokens)}`).join("\n")}>
                           {formatUsd(spend.costUsd, spend.costComplete)}
                         </span>
                       )}
