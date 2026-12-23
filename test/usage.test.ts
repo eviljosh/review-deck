@@ -175,3 +175,16 @@ test("a timed-out call is incomplete until a late report replaces its row", asyn
   await setTimeout(10);
   assert.deepEqual([totals().runs, totals().costUsd, totals().costComplete], [1, 1, true]);
 });
+
+test("GET /api/usage/prs gives each PR's total and GET /api/pricing overlays saved rates on the defaults", async () => {
+  const { d, app, id } = await reviewOnePr(DEFAULT_REVIEW_CONFIG);
+  const costs = (await app.inject({ method: "GET", url: "/api/usage/prs" })).json();
+  const detail = (await app.inject({ method: "GET", url: `/api/prs/${id}/usage` })).json();
+  assert.ok(Math.abs(costs[id].costUsd - detail.totals.costUsd) < 1e-9);
+  assert.equal(costs[id].costComplete, detail.totals.costComplete);
+
+  saveReviewConfig(d.db, { modelPricing: { "custom-model": { input: 1, cachedInput: 0.1, output: 2 } } });
+  const pricing = (await app.inject({ method: "GET", url: "/api/pricing" })).json();
+  assert.deepEqual(pricing["custom-model"], { input: 1, cachedInput: 0.1, output: 2 });
+  assert.ok(pricing["gpt-6.1-sol"], "defaults stay visible");
+});

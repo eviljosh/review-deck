@@ -8,6 +8,8 @@ import {
   getFindings,
   getRunOutput,
   getRuns,
+  getUsage,
+  type PrUsage,
   refreshStatus,
   retryPr,
   setAllFindingsSelected,
@@ -15,7 +17,7 @@ import {
   setFindingSelected,
   unarchivePr,
 } from "./api.ts";
-import { DangerBadge, DiffStat, Md, StageBadge, StatusBadges, StatusPill } from "./bits.tsx";
+import { CostTag, DangerBadge, DiffStat, Md, StageBadge, StatusBadges, StatusPill, formatTokens, formatUsd, shortModel } from "./bits.tsx";
 import { FlowDelta, parseFlowDelta } from "./FlowDelta.tsx";
 import { PostControls, usePreface } from "./PostControls.tsx";
 import { Walkthrough } from "./Walkthrough.tsx";
@@ -184,15 +186,18 @@ export function PrDetail({
   }
 
   const [runs, setRuns] = useState<RunRecord[]>([]);
-  useEffect(() => {
+  const [usage, setUsage] = useState<PrUsage | null>(null);
+  const loadRuns = () => {
     getRuns(pr.id).then(setRuns).catch(() => {});
-  }, [pr.id, findingsBump]);
+    getUsage(pr.id).then(setUsage).catch(() => {});
+  };
+  useEffect(loadRuns, [pr.id, findingsBump, pr.status]);
 
   // While a pipeline is running, poll the runs timeline so new stages and
   // engine sub-runs appear live (there's no per-run WS event).
   useEffect(() => {
     if (pr.status !== "running") return;
-    const t = setInterval(() => getRuns(pr.id).then(setRuns).catch(() => {}), 3000);
+    const t = setInterval(loadRuns, 3000);
     return () => clearInterval(t);
   }, [pr.id, pr.status]);
 
@@ -242,6 +247,7 @@ export function PrDetail({
     return () => clearInterval(t);
   }, [isRunning]);
   const runningRun = runs.find((r) => r.status === "running");
+  const runCost = new Map((usage?.runs ?? []).flatMap((u) => (u.runId === null ? [] : [[u.runId, u] as const])));
 
   return (
     <div className="detail">
@@ -475,10 +481,25 @@ export function PrDetail({
                   claude via {pr.claude_transport}
                 </span>
               )}
+              {usage && usage.totals.runs > 0 && (
+                <span className="runs-transport">
+                  total <CostTag usd={usage.totals.costUsd} complete={usage.totals.costComplete} />
+                </span>
+              )}
             </h3>
+            {usage && usage.byModel.length > 0 && (
+              <div className="runs-models">
+                {usage.byModel.map((m) => (
+                  <span key={`${m.engine}/${m.model}`} title={`${m.runs} run(s) · ${formatTokens(m.inputTokens)} in (${formatTokens(m.cacheReadTokens)} cached) · ${formatTokens(m.outputTokens)} out`}>
+                    {shortModel(m.model)} {formatUsd(m.costUsd, m.costComplete)}
+                  </span>
+                ))}
+              </div>
+            )}
             <ul className="runs">
               {runs.map((r) => {
                 const duration = formatDuration(r.started_at, r.ended_at);
+                const spend = runCost.get(r.id);
                 const inspectable = !!r.error || !!r.artifact_path;
                 return (
                   <li key={r.id}>
@@ -494,6 +515,12 @@ export function PrDetail({
                       ) : r.status === "running" ? (
                         <span className="run-dur">{liveElapsed(r.started_at, now)}</span>
                       ) : null}
+                      {spend && (
+                        <span className="run-dur run-cost" title={spend.models.map((m) =>
+                          `${shortModel(m.model)}: ${m.cost_usd === null ? "unpriced" : formatUsd(m.cost_usd)} · ${formatTokens(m.input_tokens)} in (${formatTokens(m.cache_read_tokens)} cached) · ${formatTokens(m.output_tokens)} out`).join("\n")}>
+                          {formatUsd(spend.costUsd, spend.costComplete)}
+                        </span>
+                      )}
                       {r.error && <span className="run-dur" title={r.error}>⚠</span>}
                       {inspectable && <span className="run-dur">{runView?.rid === r.id ? "▾" : "▸"}</span>}
                     </div>

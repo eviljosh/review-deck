@@ -619,6 +619,14 @@ export function listRunUsage(
   ).all(...params) as RunUsageRow[];
 }
 
+/** Returns each PR's summed cost and its count of unpriced usage rows. PRs with no usage are absent. */
+export function usageCostByPr(db: Database.Database): Array<{ pr_id: number; cost_usd: number; unpriced: number }> {
+  return db.prepare(
+    `SELECT pr_id, COALESCE(SUM(cost_usd), 0) AS cost_usd, SUM(cost_usd IS NULL) AS unpriced
+     FROM run_usage WHERE pr_id IS NOT NULL GROUP BY pr_id`,
+  ).all() as Array<{ pr_id: number; cost_usd: number; unpriced: number }>;
+}
+
 export function listRuns(db: Database.Database, prId: number): import("../shared/types.ts").RunRecord[] {
   return db.prepare("SELECT * FROM runs WHERE pr_id = ? ORDER BY id ASC").all(prId) as import("../shared/types.ts").RunRecord[];
 }
